@@ -1,0 +1,51 @@
+# Self-healing: reload a flaky cloud/LAN integration when its main entity has been
+# "unavailable" for a while, and tell you about it.
+
+automation:
+  - id: watchdog_inverter
+    alias: "Watchdog: reload inverter integration if it stops answering"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.pv_power
+        to: unavailable
+        for: "00:05:00"
+      - trigger: time_pattern
+        minutes: "/30"
+    conditions:
+      - condition: state
+        entity_id: sensor.pv_power
+        state: unavailable
+        for: "00:05:00"
+    actions:
+      - action: homeassistant.reload_config_entry
+        data:
+          entry_id: !secret inverter_config_entry_id
+      - action: script.notify_telegram
+        data:
+          message: "🔄 The inverter was not responding: I reloaded the integration."
+      - delay: "00:10:00"          # give it time before trying again
+
+  - id: watchdog_air_conditioner
+    alias: "Watchdog: reload heat-pump A/C integration if it stops answering"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: climate.living_room_ac
+        to: unavailable
+        for: "00:05:00"
+      - trigger: time_pattern
+        minutes: "/30"
+    conditions:
+      - condition: state
+        entity_id: climate.living_room_ac
+        state: unavailable
+        for: "00:05:00"
+    actions:
+      - action: homeassistant.reload_config_entry
+        data:
+          entry_id: !secret heat_pump_ac_config_entry_id
+      - action: script.notify_telegram
+        data:
+          message: "🔄 The A/C was not responding: I reloaded the integration."
+      - delay: "00:10:00"

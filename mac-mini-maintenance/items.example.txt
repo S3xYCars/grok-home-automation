@@ -1,0 +1,5 @@
+# One plist per line. Review each item before adding it.
+# These are only examples of common third-party updaters/helpers.
+/Library/LaunchAgents/com.example.updater.agent.plist
+/Library/LaunchDaemons/com.example.remote-access-helper.plist
+/Library/LaunchDaemons/com.example.vpn-helper.plist

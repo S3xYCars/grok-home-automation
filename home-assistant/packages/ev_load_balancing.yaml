@@ -1,0 +1,292 @@
+# Dynamic EV charging-current balancing for a single wallbox shared by two cars.
+#
+# Problem: your contracted grid power is small (e.g. 4.6 kW) and the car, oven, heat pump
+# and dryer together can trip the main breaker.
+# Solution: watch grid import (from an energy meter such as a Shelly Pro EM). If import
+# stays above a limit, lower the charging current of the car that is charging just enough
+# to get back under it (never below 5 A). When there is headroom, raise it again, but
+# never above what the car had when the session started.
+#
+# Naming convention: the two cars are called `car_a` and `car_b`. Each needs:
+#   sensor.<car>_charging                  (state "charging" while charging)
+#   binary_sensor.<car>_charge_cable       (on = plugged in)
+#   number.<car>_charge_current            (amps, writable, from the Tesla Fleet integration)
+#   sensor.<car>_charger_voltage           (optional; falls back to the wallbox/grid voltage)
+# Rename them to match your entities.
+#
+# Tesla Fleet API note: every current change is a billable "command". The automations
+# below never re-send the same value and use a 45 s cool-down. See docs/tesla-fleet.md.
+
+input_number:
+  contracted_power_kw:
+    name: "Contracted grid power"
+    min: 1
+    max: 15
+    step: 0.1
+    unit_of_measurement: kW
+    initial: 4.6
+  balance_limit_w:
+    name: "Grid import limit for balancing"
+    min: 1000
+    max: 15000
+    step: 100
+    unit_of_measurement: W
+    initial: 4300           # a little under the contracted power
+  start_amps_car_a:
+    name: "Car A start-of-session amps"
+    min: 0
+    max: 48
+    step: 1
+  start_amps_car_b:
+    name: "Car B start-of-session amps"
+    min: 0
+    max: 48
+    step: 1
+
+input_boolean:
+  charge_session_car_a:
+    name: "Car A charging session active"
+  charge_session_car_b:
+    name: "Car B charging session active"
+
+input_datetime:
+  balance_last_alert:
+    name: "Last load-balancing alert"
+    has_date: true
+    has_time: true
+
+template:
+  - sensor:
+      # Many meters report import as NEGATIVE power (depends on CT clamp direction).
+      # This sensor hides that: positive = importing from the grid, in watts.
+      # If your meter is the other way round, remove the minus sign.
+      - name: "Grid import power"
+        unique_id: grid_import_power
+        unit_of_measurement: W
+        device_class: power
+        state: "{{ -(states('sensor.energy_meter_power') | float(0)) }}"
+
+automation:
+  # ---------------------------------------------------------------- lower current
+  - id: ev_balance_lower
+    alias: "EV balance: lower current when grid import is too high"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: template
+        value_template: "{{ states('sensor.grid_import_power') | float(0) > states('input_number.balance_limit_w') | float(4300) }}"
+        for: "00:00:15"
+        id: spike
+      - trigger: time_pattern     # safety net: re-check every 30 s while over the limit
+        seconds: "/30"
+        id: periodic
+    variables: &balance_vars
+      limit: "{{ states('input_number.balance_limit_w') | float(4300) }}"
+      # Which car is charging right now ('' if none)
+      car: >-
+        {%- if is_state('sensor.car_b_charging', 'charging') -%}car_b
+        {%- elif is_state('sensor.car_a_charging', 'charging') -%}car_a
+        {%- elif states('sensor.wallbox_status') in ['charging', 'charging_reduced']
+                 and is_state('binary_sensor.car_b_charge_cable', 'on')
+                 and not is_state('binary_sensor.car_a_charge_cable', 'on') -%}car_b
+        {%- elif states('sensor.wallbox_status') in ['charging', 'charging_reduced']
+                 and is_state('binary_sensor.car_a_charge_cable', 'on')
+                 and not is_state('binary_sensor.car_b_charge_cable', 'on') -%}car_a
+        {%- endif -%}
+      car_name: "{{ {'car_a': 'Car A', 'car_b': 'Car B'}.get(car, 'the car') }}"
+      amps: "{{ states('number.' ~ car ~ '_charge_current') | int(0) if car else 0 }}"
+      start_amps: "{{ states('input_number.start_amps_' ~ car) | int(0) if car else 0 }}"
+      session: "{{ is_state('input_boolean.charge_session_' ~ car, 'on') if car else false }}"
+      volts: >-
+        {%- set v1 = states('sensor.' ~ car ~ '_charger_voltage') | float(0) if car else 0 -%}
+        {%- set v2 = states('sensor.wallbox_grid_voltage') | float(0) -%}
+        {{ v1 if v1 > 150 else (v2 if v2 > 150 else 230) }}
+      import_w: "{{ states('sensor.grid_import_power') | float(0) }}"
+      alert_allowed: >-
+        {{ (now().timestamp() - (state_attr('input_datetime.balance_last_alert', 'timestamp') | float(0))) > 900 }}
+    conditions:
+      - condition: template
+        value_template: "{{ car != '' and import_w > limit and amps >= 5 }}"
+    actions:
+      - if:
+          - condition: trigger
+            id: periodic
+        then:
+          - delay: "00:00:15"
+          # Still over the limit after 15 s? Otherwise stop here.
+          - condition: template
+            value_template: "{{ states('sensor.grid_import_power') | float(0) > limit }}"
+      - variables:
+          now_import_w: "{{ states('sensor.grid_import_power') | float(0) }}"
+          # How many amps must go away to fall back under the limit
+          cut_amps: "{{ ((now_import_w - limit) / volts) | round(0, 'ceil') | int }}"
+          new_amps: "{{ [5, amps - cut_amps] | max }}"
+      # Remember the amps the car had when the session started (the owner's maximum)
+      - if:
+          - condition: template
+            value_template: "{{ not session }}"
+        then:
+          - action: input_number.set_value
+            target:
+              entity_id: "input_number.start_amps_{{ car }}"
+            data:
+              value: "{{ amps }}"
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "input_boolean.charge_session_{{ car }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ new_amps < amps }}"
+            sequence:
+              - action: number.set_value
+                continue_on_error: true
+                target:
+                  entity_id: "number.{{ car }}_charge_current"
+                data:
+                  value: "{{ new_amps }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ ((amps - new_amps) >= 3 or new_amps == 5) and alert_allowed }}"
+                then:
+                  - action: script.notify_telegram
+                    data:
+                      title: "Load balancing"
+                      message: >-
+                        ⚡ Grid import was {{ (now_import_w / 1000) | round(2) }} kW.
+                        Lowering {{ car_name }} from {{ amps }} A to {{ new_amps }} A to stay under
+                        {{ (limit / 1000) | round(1) }} kW. It will go back up when there is headroom.
+                  - action: input_datetime.set_datetime
+                    target:
+                      entity_id: input_datetime.balance_last_alert
+                    data:
+                      timestamp: "{{ now().timestamp() }}"
+        # Already at the 5 A minimum: do not cut the charge, just warn (rate-limited).
+        default:
+          - if:
+              - condition: template
+                value_template: "{{ alert_allowed }}"
+            then:
+              - action: script.notify_telegram
+                data:
+                  title: "Load balancing"
+                  message: >-
+                    ⚠️ {{ car_name }} is already at the 5 A minimum and grid import is still
+                    {{ (now_import_w / 1000) | round(2) }} kW. I will not stop the charge:
+                    check what else is switched on.
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.balance_last_alert
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+      - delay: "00:00:45"      # cool-down: protects the Fleet API budget
+
+  # ---------------------------------------------------------------- raise current
+  - id: ev_balance_raise
+    alias: "EV balance: raise current when there is headroom"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/2"
+    variables: *balance_vars
+    conditions:
+      - condition: template
+        value_template: >-
+          {%- set lt = state_attr('automation.ev_balance_lower', 'last_triggered') -%}
+          {{ car != '' and session and amps >= 5 and start_amps >= 5 and amps < start_amps
+             and (limit - import_w) >= 500
+             and states('sensor.grid_import_power') not in ['unknown', 'unavailable']
+             and (lt is none or (now() - lt).total_seconds() > 120) }}
+    actions:
+      - variables:
+          # Never exceed the amps the car had at the start of the session
+          new_amps: "{{ [start_amps, amps + (((limit - import_w) / volts) | round(0, 'floor') | int)] | min }}"
+      - if:
+          - condition: template
+            value_template: "{{ new_amps > amps }}"
+        then:
+          - action: number.set_value
+            continue_on_error: true
+            target:
+              entity_id: "number.{{ car }}_charge_current"
+            data:
+              value: "{{ new_amps }}"
+
+  # ---------------------------------------------------------------- session start/end
+  - id: ev_balance_session_start
+    alias: "EV balance: remember amps at session start"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: sensor.car_a_charging
+        to: charging
+        id: car_a
+      - trigger: state
+        entity_id: sensor.car_b_charging
+        to: charging
+        id: car_b
+    variables:
+      c: "{{ trigger.id }}"
+      amp: "{{ states('number.' ~ trigger.id ~ '_charge_current') | int(0) }}"
+    conditions:
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.charge_session_' ~ c, 'on') and amp >= 5 }}"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: "input_number.start_amps_{{ c }}"
+        data:
+          value: "{{ amp }}"
+      - action: input_boolean.turn_on
+        target:
+          entity_id: "input_boolean.charge_session_{{ c }}"
+
+  - id: ev_balance_session_end
+    alias: "EV balance: restore amps when the session ends"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: sensor.car_a_charging
+        to: ["complete", "stopped", "disconnected"]
+        for: "00:01:00"
+        id: car_a
+      - trigger: state
+        entity_id: sensor.car_b_charging
+        to: ["complete", "stopped", "disconnected"]
+        for: "00:01:00"
+        id: car_b
+      - trigger: state
+        entity_id: binary_sensor.car_a_charge_cable
+        from: "on"
+        to: "off"
+        id: car_a
+      - trigger: state
+        entity_id: binary_sensor.car_b_charge_cable
+        from: "on"
+        to: "off"
+        id: car_b
+    variables:
+      c: "{{ trigger.id }}"
+      initial: "{{ states('input_number.start_amps_' ~ trigger.id) | int(0) }}"
+      amp: "{{ states('number.' ~ trigger.id ~ '_charge_current') | int(0) }}"
+    conditions:
+      - condition: template
+        value_template: "{{ is_state('input_boolean.charge_session_' ~ c, 'on') }}"
+    actions:
+      # Give the car back the amps it had before balancing (only if different)
+      - if:
+          - condition: template
+            value_template: "{{ initial >= 5 and amp != initial }}"
+        then:
+          - action: number.set_value
+            continue_on_error: true
+            target:
+              entity_id: "number.{{ c }}_charge_current"
+            data:
+              value: "{{ initial }}"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: "input_boolean.charge_session_{{ c }}"

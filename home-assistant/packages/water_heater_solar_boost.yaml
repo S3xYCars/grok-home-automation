@@ -1,0 +1,64 @@
+# Heat-pump water heater: heat harder around midday (solar surplus / cheap power),
+# keep a lower set-point the rest of the day.
+#
+# Adjust the hours and temperatures to your tank and tariff.
+
+automation:
+  - id: water_heater_midday_boost
+    alias: "Water heater: midday boost"
+    mode: queued
+    triggers:
+      - trigger: time
+        at: "12:00:00"
+      - trigger: time
+        at: "16:00:00"
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern        # self-healing: re-assert the set-point
+        minutes: "/30"
+    actions:
+      - variables:
+          boost_temp: 58             # deg C between 12:00 and 16:00
+          eco_temp: 45               # deg C otherwise
+          target: >-
+            {% set h = now().hour %}{{ boost_temp if 12 <= h < 16 else eco_temp }}
+          current: "{{ states('number.water_heater_target_temperature') | int(0) }}"
+      - condition: template
+        value_template: >-
+          {{ current != target | int
+             and states('number.water_heater_target_temperature') not in ['unavailable', 'unknown'] }}
+      # Always prefer the heat pump over the resistive element
+      - if:
+          - condition: template
+            value_template: "{{ states('select.water_heater_mode') != 'heat_pump' }}"
+        then:
+          - action: select.select_option
+            target:
+              entity_id: select.water_heater_mode
+            data:
+              option: heat_pump
+      - action: number.set_value
+        target:
+          entity_id: number.water_heater_target_temperature
+        data:
+          value: "{{ target | int }}"
+      - action: script.notify_telegram
+        data:
+          message: >-
+            🚿 Water heater set-point: {{ target }} °C
+            {% if target | int >= 58 %}(heating on solar / cheap power){% else %}(eco mode){% endif %}
+
+  - id: water_heater_target_reached
+    alias: "Water heater: target reached notice"
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ states('sensor.water_heater_current_temperature') | int(0)
+             >= states('number.water_heater_target_temperature') | int(99) }}
+    actions:
+      - action: script.notify_telegram
+        data:
+          message: >-
+            ✅ Water is at {{ states('sensor.water_heater_current_temperature') }} °C:
+            target reached ({{ states('number.water_heater_target_temperature') }} °C).

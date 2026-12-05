@@ -1,0 +1,151 @@
+# Example "sections" dashboard for solar + battery + EV + hourly electricity price.
+#
+# How to use: Settings > Dashboards > Add dashboard (a NEW one, don't touch your
+# existing dashboard) > open it > three dots > Raw configuration editor > paste.
+#
+# Optional custom cards (install from HACS / the HA marketplace):
+#   - Mushroom                     (custom:mushroom-chips-card)
+#   - ApexCharts Card              (custom:apexcharts-card)
+#   - Power Flow Card Plus         (custom:power-flow-card-plus)
+# Entity ids below are placeholders: replace them with yours.
+#
+# Safety note: number.* / select.* entities are REAL controls (inverter, wallbox,
+# cars). Keep them out of shared/guest dashboards.
+
+views:
+  - title: Overview
+    path: overview
+    icon: mdi:home-lightning-bolt-outline
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Now
+          - type: custom:mushroom-chips-card
+            alignment: center
+            grid_options: {columns: 12}
+            chips:
+              - type: template
+                icon: mdi:cash
+                icon_color: teal
+                content: >-
+                  {% set p = states('sensor.electricity_price') | float(0) %}
+                  {{ '{:.3f}'.format([p, 0] | max) }} per kWh
+              - type: entity
+                entity: sensor.battery_state_of_charge
+              - type: entity
+                entity: sensor.outdoor_temperature
+                name: Outside
+          - type: custom:power-flow-card-plus
+            grid_options: {columns: 12}
+            entities:
+              battery:
+                entity: sensor.battery_power
+                state_of_charge: sensor.battery_state_of_charge
+                invert_state: true
+              grid:
+                entity: sensor.grid_power
+              solar:
+                entity: sensor.pv_power
+              home: {}
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Energy
+          - type: tile
+            entity: sensor.pv_power
+            name: Solar
+          - type: tile
+            entity: sensor.grid_import_power
+            name: Grid import
+            color: >-
+              {% set imp = states('sensor.grid_import_power') | float(0) %}
+              {{ 'red' if imp >= 4300 else ('orange' if imp >= 3500 else 'green') }}
+          - type: tile
+            entity: sensor.battery_state_of_charge
+            name: Battery
+          - type: tile
+            entity: sensor.wallbox_status
+            name: Wallbox
+
+  - title: Solar & battery
+    path: solar
+    icon: mdi:solar-power-variant
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Status
+          - type: gauge
+            entity: sensor.battery_state_of_charge
+            name: Battery SOC
+            min: 0
+            max: 100
+            needle: true
+            severity: {red: 0, yellow: 15, green: 40}
+          - type: gauge
+            entity: sensor.pv_power
+            name: Solar now
+            min: 0
+            max: 4230          # your array size in W
+            needle: true
+          - type: custom:apexcharts-card
+            grid_options: {columns: 12}
+            header: {show: true, title: "Solar vs battery (24 h)"}
+            graph_span: 24h
+            span: {start: day}
+            series:
+              - entity: sensor.pv_power
+                name: Solar (W)
+                type: area
+              - entity: sensor.battery_state_of_charge
+                name: Battery (%)
+                type: line
+                yaxis_id: soc
+            yaxis:
+              - id: soc
+                opposite: true
+                min: 0
+                max: 100
+
+  - title: Cars
+    path: cars
+    icon: mdi:car-electric
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Wallbox
+          - type: tile
+            entity: sensor.wallbox_status
+          - type: tile
+            entity: sensor.wallbox_total_power
+          - type: tile
+            entity: input_number.balance_limit_w
+            name: Balancing limit
+      - type: grid
+        cards:
+          - type: heading
+            heading: Car A
+          - type: tile
+            entity: sensor.car_a_battery_level
+          - type: tile
+            entity: sensor.car_a_charging
+          - type: tile
+            entity: number.car_a_charge_current
+      - type: grid
+        cards:
+          - type: heading
+            heading: Car B
+          - type: tile
+            entity: sensor.car_b_battery_level
+          - type: tile
+            entity: sensor.car_b_charging
+          - type: tile
+            entity: number.car_b_charge_current

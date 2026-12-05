@@ -1,0 +1,58 @@
+# Home battery depth-of-discharge (DoD) manager.
+#
+# Goal: stop the home battery from emptying into the car while an EV is charging,
+# and let it work normally the rest of the time.
+#
+# Written for a GoodWe hybrid inverter exposing a "depth of discharge on grid" number
+# entity, but any inverter with a similar number entity works.
+#
+# How DoD works here:
+#   * DoD 85  -> the battery may discharge down to 15 % (normal operation)
+#   * DoD = 100 - SOC -> the battery's minimum equals the current charge, so it cannot
+#     discharge ("locked") while the car is charging.
+
+automation:
+  - id: battery_dod_manager
+    alias: "Battery: lock while an EV charges, free otherwise"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: state
+        entity_id:
+          - binary_sensor.wallbox_vehicle_connected
+          - binary_sensor.wallbox_contactor_closed
+          - sensor.wallbox_status
+      - trigger: homeassistant
+        event: start
+    actions:
+      - variables:
+          free_dod: 85                      # normal operation (allows discharge down to 15 %)
+          soc: "{{ states('sensor.battery_state_of_charge') | int(50) }}"
+          charging: >-
+            {{ is_state('binary_sensor.wallbox_contactor_closed', 'on')
+               or states('sensor.wallbox_status') in ['charging', 'charging_reduced'] }}
+          target: "{{ [100 - soc, 0] | max if charging else free_dod }}"
+          current: "{{ states('number.inverter_depth_of_discharge') | float(0) | int }}"
+          mode_changed: "{{ (target | int == free_dod) != (current == free_dod) }}"
+      # Only write when something really changed (saves inverter writes and noise).
+      - condition: template
+        value_template: >-
+          {{ mode_changed
+             or (target | int == free_dod and current != free_dod)
+             or (target | int != free_dod and (current - target | int) >= 2) }}
+      - action: number.set_value
+        target:
+          entity_id: number.inverter_depth_of_discharge
+        data:
+          value: "{{ target | int }}"
+      - if:
+          - condition: template
+            value_template: "{{ mode_changed }}"
+        then:
+          - action: script.notify_telegram
+            data:
+              message: >-
+                {% if not charging %}🔋 Battery free: it may discharge down to 15 %
+                {% else %}🔒 Battery locked at {{ soc }} % (car charging){% endif %}

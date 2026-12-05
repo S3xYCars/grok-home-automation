@@ -1,0 +1,95 @@
+# Telegram notifications: one reusable script + simple event alerts.
+#
+# Every other package calls `script.notify_telegram` instead of talking to the
+# Telegram integration directly, so you only change the delivery method in one place.
+# The bot token and the allowed chat ids live in the integration config (UI),
+# never in this file. See docs/telegram.md.
+
+script:
+  notify_telegram:
+    alias: "Notify via Telegram"
+    description: "Send a message to every chat allowed in the Telegram bot integration."
+    mode: queued
+    max: 10
+    fields:
+      message:
+        description: "Message body (HTML-free plain text is safest)"
+        example: "Hello from Home Assistant"
+      title:
+        description: "Optional bold title"
+        required: false
+    sequence:
+      - action: telegram_bot.send_message
+        continue_on_error: true
+        data:
+          config_entry_id: !secret telegram_config_entry_id
+          title: "{{ title | default('') }}"
+          message: "{{ message }}"
+
+automation:
+  - id: ev_plugged_in_notice
+    alias: "EV plugged in -> Telegram"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.wallbox_vehicle_connected
+        from: "off"
+        to: "on"
+        for: "00:01:00"      # ignore flapping connections
+    actions:
+      - action: script.notify_telegram
+        data:
+          message: "🔌 Car plugged in."
+
+  - id: ev_unplugged_notice
+    alias: "EV unplugged -> Telegram"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.wallbox_vehicle_connected
+        from: "on"
+        to: "off"
+        for: "00:01:00"
+    actions:
+      - action: script.notify_telegram
+        data:
+          message: "🔌 Car unplugged."
+
+  - id: frost_alert
+    alias: "Frost warning -> Telegram"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: weather.home
+        attribute: temperature
+        below: 2
+        for: "00:10:00"
+    actions:
+      - action: script.notify_telegram
+        data:
+          message: "🥶 It is close to freezing outside. Wrap up warm!"
+
+  - id: grid_import_too_high
+    alias: "High grid import -> Telegram"
+    description: >
+      Warns when grid import stays above the limit for a minute, so you can
+      switch something off before the main breaker trips.
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.grid_import_power        # watts, positive = importing (see ev_load_balancing.yaml)
+        above: 4500
+        for: "00:01:00"
+    actions:
+      - action: script.notify_telegram
+        data:
+          title: "Grid import limit"
+          message: >-
+            ⚡ Grid import is {{ (states('sensor.grid_import_power') | float(0) / 1000) | round(1) }} kW
+            (contracted limit {{ states('input_number.contracted_power_kw') | float(0) }} kW).
+            Battery {{ states('sensor.battery_state_of_charge') }} %.
+            {% if is_state('binary_sensor.wallbox_contactor_closed', 'on') %}
+            The car is charging at {{ states('sensor.wallbox_total_power') | float(0) | round(1) }} kW:
+            lower the charging current if the breaker is about to trip.
+            {% endif %}
+      - delay: "00:15:00"        # do not nag more than once per 15 minutes

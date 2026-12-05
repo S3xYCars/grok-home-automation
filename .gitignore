@@ -1,0 +1,25 @@
+# Secrets and local state: never commit these
+secrets.yaml
+.env
+.env.*
+*.pem
+*.key
+token*.txt
+*_token*
+.storage/
+.ha_token/
+*.log
+*.tar
+*.zip
+*.bak
+*.db
+*.sqlite*
+
+# OS / editor noise
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/
+.vscode/
