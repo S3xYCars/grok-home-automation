@@ -1,0 +1,1604 @@
+# Full "sections" dashboard: solar, battery, grid, PVPC, two EVs, water heater,
+# climate, front door, and a Starlink view.
+#
+# Source: a live Home Assistant sections dashboard, sanitised for publication
+# (generic entity ids, English labels, no location trackers, no meter MACs,
+# no place names).
+#
+# How to use:
+#   1. Install the optional custom cards from HACS / the HA marketplace:
+#        - Mushroom              (custom:mushroom-chips-card,
+#                                 custom:mushroom-template-card)
+#        - ApexCharts Card       (custom:apexcharts-card)
+#        - Power Flow Card Plus  (custom:power-flow-card-plus)
+#        - card-mod              (optional, used for a few visual tweaks)
+#   2. Settings > Dashboards > Add dashboard. Set the URL path to `home-energy`
+#      so the in-dashboard links (`/home-energy/pvpc`, etc.) work.
+#      Create a NEW dashboard; do not overwrite your existing one.
+#   3. Open it > three dots > Raw configuration editor > paste this file.
+#   4. Search and replace the placeholder entity ids with yours.
+#
+# Sign convention: `sensor.grid_power` is signed, negative = importing from
+# the grid (same as many energy-meter clamps). `sensor.grid_import_power`
+# (from ev_load_balancing.yaml) is the positive-import helper used by the
+# automations; this dashboard mostly charts the signed `sensor.grid_power`.
+#
+# The electricity price sensor is `sensor.electricity_price`. The "Hours"
+# card reads PVPC integration attributes (`min_price_at`, `max_price`,
+# `next_best_at`, `period`). If your price integration uses different
+# attribute names, edit that markdown card.
+#
+# Safety note: number.* / select.* / button.* / switch.* entities are REAL
+# controls (inverter, wallbox, cars, front door, Starlink reboot). Keep them
+# out of shared or guest dashboards. The car location trackers that existed
+# on the original dashboard are omitted here.
+#
+# A shorter example, without the Starlink / water / front-door views, lives
+# in overview_example.yaml.
+
+views:
+- title: Overview
+  path: overview
+  icon: mdi:home-lightning-bolt-outline
+  type: sections
+  max_columns: 4
+  header:
+    card:
+      type: markdown
+      content: Home energy
+      text_only: true
+    layout: center
+    badges_position: bottom
+    badges_wrap: scroll
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Now
+      heading_style: title
+    - type: custom:mushroom-chips-card
+      alignment: center
+      grid_options:
+        columns: 12
+      chips:
+      - type: template
+        icon: mdi:currency-eur
+        icon_color: teal
+        content: '{% set p = states(''sensor.electricity_price'') | float(0) %} {{ ''0.000'' if p < 0 else ''{:.3f}''.format(p) }} EUR/kWh'
+        tap_action:
+          action: navigate
+          navigation_path: /home-energy/pvpc
+      - type: entity
+        entity: sensor.battery_state_of_charge
+      - type: entity
+        entity: sensor.heat_pump_outdoor_temperature
+        name: Outside
+      - type: weather
+        entity: weather.forecast_home
+        show_conditions: true
+        show_temperature: true
+      - type: entity
+        entity: sensor.wallbox_status
+        name: Wallbox
+      - type: entity
+        entity: sensor.energy_mode
+        name: Inverter
+  - type: grid
+    cards:
+    - type: heading
+      heading: Power flow
+      heading_style: title
+    - type: custom:power-flow-card-plus
+      grid_options:
+        columns: 12
+        rows: 8
+      title: Home
+      clickable_entities: true
+      kilo_threshold: 1000
+      kilo_decimals: 2
+      base_decimals: 0
+      use_new_flow_rate_model: true
+      entities:
+        grid:
+          entity: sensor.grid_power
+          name: Grid
+          invert_state: true
+          display_state: two_way
+          color_value: true
+          secondary_info:
+            entity: sensor.electricity_price
+            unit_of_measurement: EUR/kWh
+        solar:
+          entity: sensor.pv_power
+          name: Solar
+          icon: mdi:solar-power
+          display_zero: true
+          color_value: true
+        battery:
+          entity: sensor.battery_power
+          name: Battery
+          state_of_charge: sensor.battery_state_of_charge
+          state_of_charge_decimals: 0
+          display_state: two_way
+          color_value: true
+        home:
+          entity: sensor.house_consumption
+          name: Home
+          color_value: true
+        individual:
+        - entity: sensor.wallbox_total_power
+          name: Car
+          icon: mdi:ev-station
+          color: '#007AFF'
+          color_icon: true
+          display_zero: false
+          unit_of_measurement: kW
+  - type: grid
+    cards:
+    - type: heading
+      heading: Now
+      heading_style: title
+    - type: custom:mushroom-template-card
+      entity: sensor.pv_power
+      primary: Solar
+      secondary: '{{ states(''sensor.pv_power'') | int(0) }} W'
+      icon: mdi:solar-power
+      icon_color: amber
+      layout: vertical
+      tap_action:
+        action: more-info
+    - type: custom:mushroom-template-card
+      entity: sensor.house_consumption
+      primary: Home
+      secondary: '{{ states(''sensor.house_consumption'') | int(0) }} W'
+      icon: mdi:home-lightning-bolt
+      icon_color: blue
+      layout: vertical
+      tap_action:
+        action: more-info
+    - type: custom:mushroom-template-card
+      entity: sensor.grid_power
+      primary: Grid
+      secondary: '{% set w = states(''sensor.grid_power'') | float(0) %} {% if w < 0 %}{{ (-w / 1000) | round(2)
+        }} kW importing {% elif w > 0 %}{{ (w / 1000) | round(2) }} kW exporting {% else %}0 kW {% endif %}'
+      icon: '{% set w = states(''sensor.grid_power'') | float(0) %} {{ ''mdi:transmission-tower-import'' if w <
+        0 else ''mdi:transmission-tower-export'' }}'
+      icon_color: '{% set w = states(''sensor.grid_power'') | float(0) %} {{ ''red'' if w < -4300 else (''orange''
+        if w < 0 else ''green'') }}'
+      layout: vertical
+      tap_action:
+        action: more-info
+    - type: custom:mushroom-template-card
+      entity: sensor.battery_state_of_charge
+      primary: Battery
+      secondary: '{{ states(''sensor.battery_state_of_charge'') | int(0) }} % · {{ states(''sensor.battery_mode'')
+        }} {% set p = states(''sensor.battery_power'') | float(0) %} {% if p < 0 %} · charging {{ (-p) | int }} W {%
+        elif p > 0 %} · discharging {{ p | int }} W {% endif %}'
+      icon: mdi:home-battery
+      icon_color: '{% set s = states(''sensor.battery_state_of_charge'') | int(0) %} {{ ''red'' if s < 20 else (''orange''
+        if s < 40 else ''green'') }}'
+      layout: vertical
+      tap_action:
+        action: more-info
+  - type: grid
+    cards:
+    - type: heading
+      heading: Today
+      heading_style: subtitle
+    - type: custom:apexcharts-card
+      grid_options:
+        columns: 12
+        rows: 6
+      graph_span: 24h
+      span:
+        start: day
+      update_interval: 1min
+      header:
+        show: true
+        title: Solar, home, battery and grid
+        show_states: true
+        colorize_states: true
+      apex_config:
+        legend:
+          show: true
+          position: bottom
+        tooltip:
+          enabled: true
+        yaxis:
+          decimalsInFloat: 0
+      series:
+      - entity: sensor.pv_power
+        name: Solar
+        type: area
+        color: '#FFD60A'
+        opacity: 0.25
+        stroke_width: 2
+        unit: W
+      - entity: sensor.house_consumption
+        name: Home
+        type: line
+        color: '#007AFF'
+        stroke_width: 2
+        unit: W
+      - entity: sensor.battery_power
+        name: Battery (+ discharge)
+        type: line
+        color: '#34C759'
+        stroke_width: 2
+        unit: W
+      - entity: sensor.grid_power
+        name: Grid (+ import)
+        type: line
+        color: '#FF3B30'
+        stroke_width: 2
+        unit: W
+        transform: 'return x == null ? null : -x;'
+  - type: grid
+    cards:
+    - type: heading
+      heading: 'Contracted-power limit (example: 4.6 kW)'
+      heading_style: subtitle
+    - type: custom:mushroom-template-card
+      grid_options:
+        columns: 12
+      entity: sensor.grid_power
+      primary: Import vs 4.6 kW contracted (example)
+      secondary: '{% set w = states(''sensor.grid_power'') | float(0) %} {% set imp = -w if w < 0 else 0 %} {{ (imp
+        / 1000) | round(2) }} kW of 4.60 kW contracted (example) ({{ ((imp / 4600) * 100) | round(0) }} %)'
+      icon: mdi:fuse
+      icon_color: '{% set w = states(''sensor.grid_power'') | float(0) %} {% set imp = -w if w < 0 else 0 %} {{
+        ''red'' if imp >= 4300 else (''orange'' if imp >= 3500 else ''green'') }}'
+      tap_action:
+        action: more-info
+- title: Solar & battery
+  path: solar
+  icon: mdi:solar-power-variant
+  type: sections
+  max_columns: 4
+  header:
+    card:
+      type: markdown
+      content: Solar & battery
+      text_only: true
+    layout: center
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Status
+      heading_style: title
+    - type: gauge
+      entity: sensor.battery_state_of_charge
+      name: Battery SOC
+      min: 0
+      max: 100
+      needle: true
+      severity:
+        red: 0
+        yellow: 15
+        green: 40
+    - type: gauge
+      entity: sensor.pv_power
+      name: Solar now
+      min: 0
+      max: 4230
+      needle: true
+      unit: W
+    - type: tile
+      entity: sensor.battery_mode
+      name: Battery mode
+    - type: tile
+      entity: sensor.energy_mode
+      name: Inverter mode
+    - type: tile
+      entity: sensor.battery_temperature
+      name: Battery temperature
+    - type: tile
+      entity: sensor.inverter_temperature
+      name: Inverter temperature
+  - type: grid
+    cards:
+    - type: heading
+      heading: Charts
+      heading_style: title
+    - type: custom:apexcharts-card
+      grid_options:
+        columns: 12
+        rows: 6
+      graph_span: 24h
+      span:
+        start: day
+      header:
+        show: true
+        title: Solar production and SOC
+        show_states: true
+        colorize_states: true
+      yaxis:
+      - id: w
+        decimals: 0
+        apex_config:
+          title:
+            text: W
+      - id: soc
+        opposite: true
+        min: 0
+        max: 100
+        decimals: 0
+        apex_config:
+          title:
+            text: '%'
+      series:
+      - entity: sensor.pv_power
+        name: Solar
+        type: area
+        color: '#FFD60A'
+        opacity: 0.3
+        stroke_width: 2
+        yaxis_id: w
+      - entity: sensor.battery_state_of_charge
+        name: SOC
+        type: line
+        color: '#34C759'
+        stroke_width: 2
+        yaxis_id: soc
+        unit: '%'
+  - type: grid
+    cards:
+    - type: heading
+      heading: Hybrid inverter
+      heading_style: title
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |
+        These controls change the inverter. The usual mode is self-consumption (`general`) with a 15 % reserve (depth of discharge 85 %). Do not touch them unless you want to change the equipment. Daily PV/Load totals from some inverters are hidden here: they are not reliable (prefer Home Assistant's own integral of `sensor.pv_power`).
+    - type: tile
+      entity: select.inverter_operating_mode
+      name: Operating mode
+    - type: tile
+      entity: number.inverter_depth_of_discharge
+      name: Depth of discharge
+    - type: tile
+      entity: number.inverter_export_limit
+      name: Export limit
+    - type: tile
+      entity: sensor.work_mode
+      name: Work mode
+    - type: tile
+      entity: sensor.on_grid_voltage
+      name: Grid voltage
+    - type: tile
+      entity: sensor.battery_state_of_health
+      name: Battery health
+    - type: tile
+      entity: sensor.total_pv_generation
+      name: Lifetime PV (inverter)
+    - type: tile
+      entity: sensor.total_load
+      name: Lifetime load (inverter)
+- title: Grid & PVPC
+  path: pvpc
+  icon: mdi:transmission-tower
+  type: sections
+  max_columns: 4
+  header:
+    card:
+      type: markdown
+      content: Grid & PVPC
+      text_only: true
+    layout: center
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Today's price
+      heading_style: title
+    - type: custom:mushroom-template-card
+      grid_options:
+        columns: 12
+      entity: sensor.electricity_price
+      primary: '{% set p = states(''sensor.electricity_price'') | float(0) %} {{ ''0.000'' if p < 0 else ''{:.3f}''.format(p) }} EUR/kWh'
+      secondary: |-
+        Period {{ state_attr('sensor.electricity_price', 'period') }} · cheapest {{ state_attr('sensor.electricity_price', 'min_price_at') }}:00 ({{ '0.000' if (state_attr('sensor.electricity_price', 'min_price') | float(0)) < 0
+            else '{:.3f}'.format(state_attr('sensor.electricity_price', 'min_price') | float(0)) }} EUR)
+        · most expensive {{ state_attr('sensor.electricity_price', 'max_price_at') }}:00 ({{ '0.000' if (state_attr('sensor.electricity_price', 'max_price') | float(0)) < 0
+            else '{:.3f}'.format(state_attr('sensor.electricity_price', 'max_price') | float(0)) }} EUR)
+      icon: mdi:currency-eur
+      icon_color: teal
+      tap_action:
+        action: more-info
+  - type: grid
+    cards:
+    - type: custom:apexcharts-card
+      grid_options:
+        columns: 12
+        rows: 7
+      graph_span: 24h
+      span:
+        start: day
+      update_interval: 5min
+      header:
+        show: true
+        title: Today's PVPC (negative prices shown as 0)
+        show_states: false
+      apex_config:
+        chart:
+          type: bar
+        plot_options:
+          bar:
+            columnWidth: 70%
+            borderRadius: 4
+        legend:
+          show: false
+        tooltip:
+          enabled: true
+        annotations:
+          xaxis:
+          - x: now
+            borderColor: '#8E8E93'
+            label:
+              text: now
+              style:
+                color: '#8E8E93'
+      yaxis:
+      - min: 0
+        decimals: 2
+        apex_config:
+          title:
+            text: EUR/kWh
+      color_list:
+      - '#007AFF'
+      experimental:
+        color_threshold: true
+      series:
+      - entity: sensor.electricity_price
+        name: PVPC
+        type: column
+        unit: EUR/kWh
+        color_threshold:
+        - value: 0
+          color: '#34C759'
+        - value: 0.15
+          color: '#FFD60A'
+        - value: 0.22
+          color: '#FF9500'
+        - value: 0.26
+          color: '#FF3B30'
+        data_generator: |
+          const attrs = entity.attributes || {};
+          const now = new Date();
+          const data = [];
+          for (let i = 0; i < 24; i++) {
+            const key = 'price_' + String(i).padStart(2, '0') + 'h';
+            let v = Number(attrs[key]);
+            if (Number.isNaN(v)) continue;
+            if (v < 0) v = 0;
+            const t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), i, 0, 0, 0).getTime();
+            data.push([t, v]);
+          }
+          return data;
+  - type: grid
+    cards:
+    - type: heading
+      heading: Hours
+      heading_style: subtitle
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |
+        {% set min_h = state_attr('sensor.electricity_price', 'min_price_at') %} {% set max_h = state_attr('sensor.electricity_price', 'max_price_at') %} {% set min_p = state_attr('sensor.electricity_price', 'min_price') | float(0) %} {% set max_p = state_attr('sensor.electricity_price', 'max_price') | float(0) %} {% if min_p < 0 %}{% set min_p = 0 %}{% endif %} {% if max_p < 0 %}{% set max_p = 0 %}{% endif %}
+        **Cheapest:** {{ min_h }}:00 — {{ '%.3f' | format(min_p)  }} EUR/kWh
+        **Most expensive:** {{ max_h }}:00 — {{ '%.3f' | format(max_p)  }} EUR/kWh
+        **Next cheapest hours:** {% set nb = state_attr('sensor.electricity_price', 'next_best_at') %} {% if nb %} {% for h in nb[:6] %}{{ '%02d' | format(h) }}:00{% if not loop.last %}, {% endif %}{% endfor %} {% else %}—{% endif %}
+  - type: grid
+    cards:
+    - type: heading
+      heading: Grid energy meter
+      heading_style: title
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |
+        Sign convention for `sensor.grid_power`: negative watts = importing from the grid (this depends on CT clamp direction; flip the sign in the template if yours is the other way around). On the energy counters, `sensor.energy_meter_imported_energy` is energy imported from the grid and `sensor.energy_meter_exported_energy` is energy exported to the grid. These are the reliable meters for Home Assistant's Energy dashboard.
+    - type: tile
+      entity: sensor.grid_power
+      name: Grid power
+    - type: tile
+      entity: sensor.energy_meter_voltage
+      name: Voltage
+    - type: tile
+      entity: sensor.energy_meter_imported_energy
+      name: Imported energy
+    - type: tile
+      entity: sensor.energy_meter_exported_energy
+      name: Exported energy
+    - type: tile
+      entity: sensor.on_grid_mode
+      name: Grid direction (inverter)
+    - type: tile
+      entity: sensor.energy_meter_current
+      name: Current
+- title: Cars
+  path: cars
+  icon: mdi:car-electric
+  type: sections
+  max_columns: 4
+  header:
+    card:
+      type: markdown
+      content: Cars
+      text_only: true
+    layout: center
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Wallbox
+      heading_style: title
+    - type: tile
+      entity: sensor.wallbox_status
+      name: Status
+    - type: tile
+      entity: binary_sensor.wallbox_vehicle_connected
+      name: Vehicle connected
+    - type: tile
+      entity: sensor.wallbox_total_power
+      name: Power
+    - type: tile
+      entity: sensor.wallbox_session_energy
+      name: Session energy
+    - type: tile
+      entity: sensor.wallbox_grid_voltage
+      name: Grid voltage
+    - type: tile
+      entity: sensor.wallbox_vehicle_current
+      name: Vehicle current
+  - type: grid
+    cards:
+    - type: heading
+      heading: Car A
+      heading_style: title
+    - type: tile
+      entity: sensor.car_a_battery_level
+      name: Battery
+    - type: tile
+      entity: sensor.car_a_charging
+      name: Charge state
+    - type: tile
+      entity: binary_sensor.car_a_charge_cable
+      name: Cable
+    - type: tile
+      entity: number.car_a_charge_current
+      name: Charge current
+    - type: tile
+      entity: number.car_a_charge_limit
+      name: Charge limit
+    - type: tile
+      entity: switch.car_a_charge
+      name: Charge
+      features:
+      - type: toggle
+    - type: tile
+      entity: sensor.car_a_charge_energy_added
+      name: Energy added this session
+  - type: grid
+    cards:
+    - type: heading
+      heading: Car B
+      heading_style: title
+    - type: tile
+      entity: sensor.car_b_battery_level
+      name: Battery
+    - type: tile
+      entity: sensor.car_b_charging
+      name: Charge state
+    - type: tile
+      entity: binary_sensor.car_b_charge_cable
+      name: Cable
+    - type: tile
+      entity: number.car_b_charge_current
+      name: Charge current
+    - type: tile
+      entity: number.car_b_charge_limit
+      name: Charge limit
+    - type: tile
+      entity: switch.car_b_charge
+      name: Charge
+      features:
+      - type: toggle
+    - type: tile
+      entity: sensor.car_b_charge_energy_added
+      name: Energy added this session
+  - type: grid
+    cards:
+    - type: heading
+      heading: Load balancing
+      heading_style: subtitle
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |
+        Load balancing lowers and raises the charging current if grid import approaches the contracted-power limit (see `ev_load_balancing.yaml`). These rows only show whether the automations are on; you do not need to touch them.
+    - type: tile
+      entity: automation.ev_balance_lower
+      name: Lower current
+    - type: tile
+      entity: automation.ev_balance_raise
+      name: Raise current
+    - type: tile
+      entity: input_datetime.balance_last_alert
+      name: Last alert
+- title: Water & climate
+  path: water
+  icon: mdi:water-boiler
+  type: sections
+  max_columns: 4
+  header:
+    card:
+      type: markdown
+      content: Water & climate
+      text_only: true
+    layout: center
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Heat-pump water heater
+      heading_style: title
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |
+        Automatic schedule: the midday boost raises the set-point (see `water_heater_solar_boost.yaml`); the rest of the day stays in eco / heat-pump mode. If your integration does not expose energy in kWh, this dashboard will not estimate consumption.
+    - type: thermostat
+      entity: water_heater.water_heater
+      grid_options:
+        columns: 12
+        rows: 6
+      features:
+      - type: water-heater-operation-modes
+    - type: tile
+      entity: sensor.water_heater_current_temperature
+      name: Water now
+    - type: tile
+      entity: number.water_heater_target_temperature
+      name: Set-point
+    - type: tile
+      entity: select.water_heater_mode
+      name: Mode
+    - type: tile
+      entity: binary_sensor.water_heater_energy
+      name: Energy
+    - type: tile
+      entity: automation.water_heater_midday_boost
+      name: Midday boost automation
+  - type: grid
+    cards:
+    - type: heading
+      heading: Heat-pump A/C
+      heading_style: title
+    - type: thermostat
+      entity: climate.heat_pump
+      name: Heat-pump A/C
+      grid_options:
+        columns: 12
+      features:
+      - type: climate-hvac-modes
+      - type: climate-fan-modes
+        style: dropdown
+      - type: climate-swing-modes
+        style: dropdown
+    - type: tile
+      entity: sensor.heat_pump_outdoor_temperature
+      name: Outdoor temperature
+    - type: tile
+      entity: weather.forecast_home
+      name: Weather
+  - type: grid
+    cards:
+    - type: heading
+      heading: Dryer
+      heading_style: title
+    - type: tile
+      entity: sensor.dryer_status
+      name: Status
+    - type: tile
+      entity: switch.dryer_power
+      name: Power
+      features:
+      - type: toggle
+    - type: tile
+      entity: sensor.dryer_remaining_time
+      name: Time remaining
+    - type: tile
+      entity: select.dryer_operation
+      name: Program
+- title: Home
+  path: house
+  icon: mdi:doorbell-video
+  type: sections
+  max_columns: 4
+  header:
+    card:
+      type: markdown
+      content: Home
+      text_only: true
+    layout: center
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Front door
+      heading_style: title
+    - type: tile
+      entity: button.front_door_open
+      name: Open door
+      icon: mdi:door-open
+      hide_state: true
+      features:
+      - type: button
+        action_name: Abrir
+    - type: tile
+      entity: sensor.front_door_battery
+      name: Doorbell battery
+    - type: tile
+      entity: sensor.front_door_last_activity
+      name: Last activity
+    - type: tile
+      entity: event.front_door_doorbell
+      name: Last doorbell
+    - type: tile
+      entity: sensor.front_door_wifi_signal
+      name: Wi-Fi signal
+    - type: weather-forecast
+      entity: weather.forecast_home
+      forecast_type: daily
+      show_current: true
+      show_forecast: true
+      grid_options:
+        columns: 12
+- title: Starlink
+  path: starlink
+  icon: mdi:satellite-variant
+  type: sections
+  max_columns: 4
+  background: 'radial-gradient(ellipse at 50% 0%, #0B2A44 0%, #040B18 55%, #02050C 100%)'
+  header:
+    card:
+      type: markdown
+      content: Starlink
+      text_only: true
+    layout: center
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Link status
+      heading_style: title
+      card_mod:
+        style: ':host { --primary-text-color:#00E5FF; --secondary-text-color:#00E5FF; color:#00E5FF; text-transform:uppercase;
+          letter-spacing:4px; text-shadow:0 0 10px #00E5FF, 0 0 22px rgba(0,229,255,.55); font-family:ui-monospace,''SF
+          Mono'',Menlo,Consolas,''Courier New'',monospace; }'
+    - type: markdown
+      content: |-
+        {%- set on = is_state('binary_sensor.starlink_connectivity','on') -%}
+        {%- set obs = is_state('binary_sensor.starlink_obstructed','on') -%}
+        {%- set c = '#00E5FF' if on else '#FF2D55' -%}
+        {%- set ping = states('sensor.starlink_ping')|float(none) -%}
+        {%- set dl = states('sensor.starlink_download_speed')|float(none) -%}
+        {%- set ul = states('sensor.starlink_upload_speed')|float(none) -%}
+        <div style="text-align:center;padding:14px 4px;color:#E8FBFF;font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;">
+        <div style="letter-spacing:7px;font-size:12px;color:#7FDBFF;">STARLINK · ORBITAL LINK</div>
+        <div style="font-size:46px;font-weight:800;letter-spacing:9px;margin:10px 0;color:{{c}};text-shadow:0 0 16px {{c}},0 0 36px {{c}};">{{ '● ONLINE' if on else '○ NO LINK' }}</div>
+        <div style="font-size:15px;letter-spacing:3px;color:#BDEFFF;">PING <b style="color:#00E5FF;">{{ '%.0f'|format(ping) if ping is not none else '--' }} ms</b> &nbsp;·&nbsp; ↓ <b style="color:#00E5FF;">{{ ('%.1f'|format(dl)) if dl is not none else '--' }} Mbit/s</b> &nbsp;·&nbsp; ↑ <b style="color:#FF2BD6;">{{ ('%.1f'|format(ul)) if ul is not none else '--' }} Mbit/s</b></div>
+        <div style="margin-top:12px;font-size:13px;letter-spacing:4px;color:{{ '#FF2D55' if obs else '#39FF9C' }};text-shadow:0 0 8px {{ '#FF2D55' if obs else '#39FF9C' }};">{{ '⚠ DISH OBSTRUCTED' if obs else '✔ CLEAR SKY' }}</div>
+        </div>
+      grid_options:
+        columns: 12
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid {{ '#00E5FF' if is_state('binary_sensor.starlink_connectivity','on') else '#FF2D55' }} !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px {{ '#00E5FF' if is_state('binary_sensor.starlink_connectivity','on') else '#FF2D55' }}, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-hero {{ '4s' if is_state('binary_sensor.starlink_connectivity','on') else '1.2s' }} ease-in-out infinite;
+          }
+          @keyframes sl-hero { 0%,100% { box-shadow: 0 0 14px {{ '#00E5FF' if is_state('binary_sensor.starlink_connectivity','on') else '#FF2D55' }}, inset 0 0 36px rgba(0,229,255,.12); } 50% { box-shadow: 0 0 42px {{ '#00E5FF' if is_state('binary_sensor.starlink_connectivity','on') else '#FF2D55' }}, inset 0 0 36px rgba(0,229,255,.12); } }
+    - type: custom:mushroom-template-card
+      entity: sensor.starlink_last_reboot
+      grid_options:
+        columns: 6
+      primary: '{%- set d = as_datetime(states(''sensor.starlink_last_reboot'')) -%}{%- if d -%}{%- set t = (now()-d).total_seconds()|int
+        -%}{{ (((t//86400)|string)~'' d '') if t>=86400 else '''' }}{{ (t%86400)//3600 }} h {{ (t%3600)//60 }} min{%-
+        else -%}--{%- endif -%}'
+      secondary: Up since last reboot
+      icon: mdi:timer-outline
+      icon_color: cyan
+      tap_action:
+        action: more-info
+      layout: vertical
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid #00E5FF !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px #00E5FF,\
+          \ inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF\
+          \ Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: sensor.starlink_download
+      grid_options:
+        columns: 6
+      primary: '{{ states(''sensor.starlink_download'')|float(0)|round(2) }} GB'
+      secondary: Data downloaded
+      icon: mdi:cloud-download-outline
+      icon_color: purple
+      tap_action:
+        action: more-info
+      layout: vertical
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid #00E5FF !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px #00E5FF,\
+          \ inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF\
+          \ Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+  - type: grid
+    cards:
+    - type: heading
+      heading: Latency
+      heading_style: title
+      card_mod:
+        style: ':host { --primary-text-color:#00E5FF; --secondary-text-color:#00E5FF; color:#00E5FF; text-transform:uppercase;
+          letter-spacing:4px; text-shadow:0 0 10px #00E5FF, 0 0 22px rgba(0,229,255,.55); font-family:ui-monospace,''SF
+          Mono'',Menlo,Consolas,''Courier New'',monospace; }'
+    - type: gauge
+      entity: sensor.starlink_ping
+      name: Ping
+      min: 0
+      max: 150
+      needle: true
+      grid_options:
+        columns: 6
+        rows: 3
+      segments:
+      - from: 0
+        color: '#39FF9C'
+      - from: 40
+        color: '#FFC400'
+      - from: 80
+        color: '#FF2D55'
+      unit: ms
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid #00E5FF !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px #00E5FF, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-breathe 7s ease-in-out infinite;
+          }
+          @keyframes sl-breathe { 0%,100% { box-shadow: 0 0 8px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } 50% { box-shadow: 0 0 18px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } }
+    - type: gauge
+      entity: sensor.starlink_ping_drop_rate
+      name: Ping drop
+      min: 0
+      max: 20
+      needle: true
+      grid_options:
+        columns: 6
+        rows: 3
+      segments:
+      - from: 0
+        color: '#39FF9C'
+      - from: 2
+        color: '#FFC400'
+      - from: 5
+        color: '#FF2D55'
+      unit: '%'
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid #00E5FF !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px #00E5FF, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-breathe 7s ease-in-out infinite;
+          }
+          @keyframes sl-breathe { 0%,100% { box-shadow: 0 0 8px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } 50% { box-shadow: 0 0 18px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } }
+    - type: custom:apexcharts-card
+      grid_options:
+        columns: 12
+        rows: 6
+      graph_span: 24h
+      update_interval: 1min
+      header:
+        show: true
+        title: Ping · 24 h
+        show_states: true
+        colorize_states: true
+      apex_config:
+        theme:
+          mode: dark
+        chart:
+          foreColor: '#BDEFFF'
+          dropShadow:
+            enabled: true
+            blur: 6
+            opacity: 0.55
+        stroke:
+          curve: smooth
+        fill:
+          type: gradient
+          gradient:
+            shade: dark
+            opacityFrom: 0.45
+            opacityTo: 0.03
+        grid:
+          borderColor: rgba(0,229,255,0.15)
+          strokeDashArray: 4
+        legend:
+          show: true
+          position: bottom
+        tooltip:
+          enabled: true
+          theme: dark
+        yaxis:
+          decimalsInFloat: 1
+      series:
+      - entity: sensor.starlink_ping
+        name: Ping
+        type: area
+        color: '#00E5FF'
+        stroke_width: 2
+        unit: ms
+        group_by:
+          func: avg
+          duration: 10min
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid rgba(0,229,255,.7) !important;\n  border-radius: 18px !important;\n  box-shadow:\
+          \ 0 0 14px rgba(0,229,255,.7), inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+  - type: grid
+    cards:
+    - type: heading
+      heading: Speed
+      heading_style: title
+      card_mod:
+        style: ':host { --primary-text-color:#00E5FF; --secondary-text-color:#00E5FF; color:#00E5FF; text-transform:uppercase;
+          letter-spacing:4px; text-shadow:0 0 10px #00E5FF, 0 0 22px rgba(0,229,255,.55); font-family:ui-monospace,''SF
+          Mono'',Menlo,Consolas,''Courier New'',monospace; }'
+    - type: gauge
+      entity: sensor.starlink_download_speed
+      name: Download
+      min: 0
+      max: 300
+      needle: true
+      grid_options:
+        columns: 6
+        rows: 3
+      segments:
+      - from: 0
+        color: '#00E5FF'
+      unit: Mbit/s
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid #00E5FF !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px #00E5FF, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-breathe 7s ease-in-out infinite;
+          }
+          @keyframes sl-breathe { 0%,100% { box-shadow: 0 0 8px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } 50% { box-shadow: 0 0 18px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } }
+    - type: gauge
+      entity: sensor.starlink_upload_speed
+      name: Upload
+      min: 0
+      max: 50
+      needle: true
+      grid_options:
+        columns: 6
+        rows: 3
+      segments:
+      - from: 0
+        color: '#FF2BD6'
+      unit: Mbit/s
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid #FF2BD6 !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px #FF2BD6, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-breathe 7s ease-in-out infinite;
+          }
+          @keyframes sl-breathe { 0%,100% { box-shadow: 0 0 8px #FF2BD6, inset 0 0 20px rgba(0,229,255,.07); } 50% { box-shadow: 0 0 18px #FF2BD6, inset 0 0 20px rgba(0,229,255,.07); } }
+    - type: custom:apexcharts-card
+      grid_options:
+        columns: 12
+        rows: 6
+      graph_span: 24h
+      update_interval: 1min
+      header:
+        show: true
+        title: Traffic · 24 h
+        show_states: true
+        colorize_states: true
+      apex_config:
+        theme:
+          mode: dark
+        chart:
+          foreColor: '#BDEFFF'
+          dropShadow:
+            enabled: true
+            blur: 6
+            opacity: 0.55
+        stroke:
+          curve: smooth
+        fill:
+          type: gradient
+          gradient:
+            shade: dark
+            opacityFrom: 0.45
+            opacityTo: 0.03
+        grid:
+          borderColor: rgba(0,229,255,0.15)
+          strokeDashArray: 4
+        legend:
+          show: true
+          position: bottom
+        tooltip:
+          enabled: true
+          theme: dark
+        yaxis:
+          decimalsInFloat: 1
+      series:
+      - entity: sensor.starlink_download_speed
+        name: Download
+        type: area
+        color: '#00E5FF'
+        stroke_width: 2
+        unit: Mbit/s
+        group_by:
+          func: avg
+          duration: 10min
+      - entity: sensor.starlink_upload_speed
+        name: Upload
+        type: area
+        color: '#FF2BD6'
+        stroke_width: 2
+        unit: Mbit/s
+        group_by:
+          func: avg
+          duration: 10min
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid rgba(0,229,255,.7) !important;\n  border-radius: 18px !important;\n  box-shadow:\
+          \ 0 0 14px rgba(0,229,255,.7), inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+  - type: grid
+    cards:
+    - type: heading
+      heading: Power and data
+      heading_style: title
+      card_mod:
+        style: ':host { --primary-text-color:#00E5FF; --secondary-text-color:#00E5FF; color:#00E5FF; text-transform:uppercase;
+          letter-spacing:4px; text-shadow:0 0 10px #00E5FF, 0 0 22px rgba(0,229,255,.55); font-family:ui-monospace,''SF
+          Mono'',Menlo,Consolas,''Courier New'',monospace; }'
+    - type: gauge
+      entity: sensor.starlink_power
+      name: Dish power
+      min: 0
+      max: 120
+      needle: true
+      grid_options:
+        columns: 6
+        rows: 3
+      segments:
+      - from: 0
+        color: '#39FF9C'
+      - from: 80
+        color: '#FFC400'
+      - from: 110
+        color: '#FF2D55'
+      unit: W
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid #00E5FF !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px #00E5FF, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-breathe 7s ease-in-out infinite;
+          }
+          @keyframes sl-breathe { 0%,100% { box-shadow: 0 0 8px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } 50% { box-shadow: 0 0 18px #00E5FF, inset 0 0 20px rgba(0,229,255,.07); } }
+    - type: custom:mushroom-template-card
+      entity: sensor.starlink_energy
+      grid_options:
+        columns: 6
+      primary: '{{ states(''sensor.starlink_energy'')|float(0)|round(2) }} kWh'
+      secondary: Energy accumulated
+      icon: mdi:lightning-bolt-outline
+      icon_color: amber
+      tap_action:
+        action: more-info
+      layout: vertical
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid #FFC400 !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px #FFC400,\
+          \ inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF\
+          \ Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: <div style="text-align:center;font-size:12px;letter-spacing:3px;color:#7FDBFF;">🔋 ON THE BATTERY
+        BACKUP CIRCUIT</div>
+      card_mod:
+        style: ha-card { background:transparent !important; border:none !important; box-shadow:none !important;
+          }
+    - type: custom:apexcharts-card
+      grid_options:
+        columns: 12
+        rows: 6
+      graph_span: 24h
+      update_interval: 1min
+      header:
+        show: true
+        title: Power · 24 h
+        show_states: true
+        colorize_states: true
+      apex_config:
+        theme:
+          mode: dark
+        chart:
+          foreColor: '#BDEFFF'
+          dropShadow:
+            enabled: true
+            blur: 6
+            opacity: 0.55
+        stroke:
+          curve: smooth
+        fill:
+          type: gradient
+          gradient:
+            shade: dark
+            opacityFrom: 0.45
+            opacityTo: 0.03
+        grid:
+          borderColor: rgba(0,229,255,0.15)
+          strokeDashArray: 4
+        legend:
+          show: true
+          position: bottom
+        tooltip:
+          enabled: true
+          theme: dark
+        yaxis:
+          decimalsInFloat: 1
+      series:
+      - entity: sensor.starlink_power
+        name: Power
+        type: area
+        color: '#FFC400'
+        stroke_width: 2
+        unit: W
+        group_by:
+          func: avg
+          duration: 10min
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid rgba(0,229,255,.7) !important;\n  border-radius: 18px !important;\n  box-shadow:\
+          \ 0 0 14px rgba(0,229,255,.7), inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: sensor.starlink_upload
+      grid_options:
+        columns: 6
+      primary: '{{ states(''sensor.starlink_upload'')|float(0)|round(2) }} GB'
+      secondary: Data uploaded
+      icon: mdi:cloud-upload-outline
+      icon_color: pink
+      tap_action:
+        action: more-info
+      layout: vertical
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid #FF2BD6 !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px #FF2BD6,\
+          \ inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF\
+          \ Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n}\n"
+  - type: grid
+    cards:
+    - type: heading
+      heading: Diagnostics
+      heading_style: title
+      card_mod:
+        style: ':host { --primary-text-color:#00E5FF; --secondary-text-color:#00E5FF; color:#00E5FF; text-transform:uppercase;
+          letter-spacing:4px; text-shadow:0 0 10px #00E5FF, 0 0 22px rgba(0,229,255,.55); font-family:ui-monospace,''SF
+          Mono'',Menlo,Consolas,''Courier New'',monospace; }'
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_obstructed
+      grid_options:
+        columns: 6
+      primary: Obstruction
+      secondary: '{{ ''⚠ ALERT'' if is_state(''binary_sensor.starlink_obstructed'',''on'') else ''OK'' if is_state(''binary_sensor.starlink_obstructed'',''off'')
+        else ''No data'' }}'
+      icon: mdi:signal-off
+      icon_color: '{{ ''red'' if is_state(''binary_sensor.starlink_obstructed'',''on'') else ''green'' if is_state(''binary_sensor.starlink_obstructed'',''off'')
+        else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#FF2D55' if is_state('binary_sensor.starlink_obstructed','on') else '#39FF9C'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#FF2D55' if is_state('binary_sensor.starlink_obstructed','on')\
+          \ else '#39FF9C' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n  {{ 'animation: sl-alarm 1.1s ease-in-out infinite;' if is_state('binary_sensor.starlink_obstructed','on')\
+          \ else '' }}\n}\n@keyframes sl-alarm { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 22px rgba(255,45,85,.25);\
+          \ } 50% { box-shadow: 0 0 30px #FF2D55, inset 0 0 22px rgba(255,45,85,.25); } }"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_mast_nearly_vertical
+      grid_options:
+        columns: 6
+      primary: Mast nearly vertical
+      secondary: '{{ ''⚠ ALERT'' if is_state(''binary_sensor.starlink_mast_nearly_vertical'',''on'') else ''OK''
+        if is_state(''binary_sensor.starlink_mast_nearly_vertical'',''off'') else ''No data'' }}'
+      icon: mdi:axis-z-arrow
+      icon_color: '{{ ''red'' if is_state(''binary_sensor.starlink_mast_nearly_vertical'',''on'') else ''green''
+        if is_state(''binary_sensor.starlink_mast_nearly_vertical'',''off'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#FF2D55' if is_state('binary_sensor.starlink_mast_nearly_vertical','on') else\
+          \ '#39FF9C' }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#FF2D55' if\
+          \ is_state('binary_sensor.starlink_mast_nearly_vertical','on') else '#39FF9C' }}, inset 0 0 20px rgba(0,229,255,.07);\n\
+          \  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n\
+          \  --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255;\
+          \ --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n  {{ 'animation:\
+          \ sl-alarm 1.1s ease-in-out infinite;' if is_state('binary_sensor.starlink_mast_nearly_vertical','on')\
+          \ else '' }}\n}\n@keyframes sl-alarm { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 22px rgba(255,45,85,.25);\
+          \ } 50% { box-shadow: 0 0 30px #FF2D55, inset 0 0 22px rgba(255,45,85,.25); } }"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_motors_stuck
+      grid_options:
+        columns: 6
+      primary: Motors stuck
+      secondary: '{{ ''⚠ ALERT'' if is_state(''binary_sensor.starlink_motors_stuck'',''on'') else ''OK'' if is_state(''binary_sensor.starlink_motors_stuck'',''off'')
+        else ''No data'' }}'
+      icon: mdi:cog-off-outline
+      icon_color: '{{ ''red'' if is_state(''binary_sensor.starlink_motors_stuck'',''on'') else ''green'' if is_state(''binary_sensor.starlink_motors_stuck'',''off'')
+        else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#FF2D55' if is_state('binary_sensor.starlink_motors_stuck','on') else '#39FF9C'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#FF2D55' if is_state('binary_sensor.starlink_motors_stuck','on')\
+          \ else '#39FF9C' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n  {{ 'animation: sl-alarm 1.1s ease-in-out infinite;' if is_state('binary_sensor.starlink_motors_stuck','on')\
+          \ else '' }}\n}\n@keyframes sl-alarm { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 22px rgba(255,45,85,.25);\
+          \ } 50% { box-shadow: 0 0 30px #FF2D55, inset 0 0 22px rgba(255,45,85,.25); } }"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_ethernet_speeds
+      grid_options:
+        columns: 6
+      primary: Ethernet speeds
+      secondary: '{{ ''⚠ ALERT'' if is_state(''binary_sensor.starlink_ethernet_speeds'',''on'') else ''OK'' if is_state(''binary_sensor.starlink_ethernet_speeds'',''off'')
+        else ''No data'' }}'
+      icon: mdi:ethernet
+      icon_color: '{{ ''red'' if is_state(''binary_sensor.starlink_ethernet_speeds'',''on'') else ''green'' if is_state(''binary_sensor.starlink_ethernet_speeds'',''off'')
+        else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#FF2D55' if is_state('binary_sensor.starlink_ethernet_speeds','on') else '#39FF9C'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#FF2D55' if is_state('binary_sensor.starlink_ethernet_speeds','on')\
+          \ else '#39FF9C' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n  {{ 'animation: sl-alarm 1.1s ease-in-out infinite;' if is_state('binary_sensor.starlink_ethernet_speeds','on')\
+          \ else '' }}\n}\n@keyframes sl-alarm { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 22px rgba(255,45,85,.25);\
+          \ } 50% { box-shadow: 0 0 30px #FF2D55, inset 0 0 22px rgba(255,45,85,.25); } }"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_thermal_throttle
+      grid_options:
+        columns: 6
+      primary: Thermal throttle
+      secondary: '{{ ''⚠ ALERT'' if is_state(''binary_sensor.starlink_thermal_throttle'',''on'') else ''OK'' if
+        is_state(''binary_sensor.starlink_thermal_throttle'',''off'') else ''No data'' }}'
+      icon: mdi:thermometer-alert
+      icon_color: '{{ ''red'' if is_state(''binary_sensor.starlink_thermal_throttle'',''on'') else ''green'' if
+        is_state(''binary_sensor.starlink_thermal_throttle'',''off'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#FF2D55' if is_state('binary_sensor.starlink_thermal_throttle','on') else '#39FF9C'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#FF2D55' if is_state('binary_sensor.starlink_thermal_throttle','on')\
+          \ else '#39FF9C' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family:\
+          \ ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+          \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+          \ 14px;\n  \n  {{ 'animation: sl-alarm 1.1s ease-in-out infinite;' if is_state('binary_sensor.starlink_thermal_throttle','on')\
+          \ else '' }}\n}\n@keyframes sl-alarm { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 22px rgba(255,45,85,.25);\
+          \ } 50% { box-shadow: 0 0 30px #FF2D55, inset 0 0 22px rgba(255,45,85,.25); } }"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_unexpected_location
+      grid_options:
+        columns: 6
+      primary: Unexpected location
+      secondary: '{{ ''⚠ ALERT'' if is_state(''binary_sensor.starlink_unexpected_location'',''on'') else ''OK''
+        if is_state(''binary_sensor.starlink_unexpected_location'',''off'') else ''No data'' }}'
+      icon: mdi:map-marker-alert-outline
+      icon_color: '{{ ''red'' if is_state(''binary_sensor.starlink_unexpected_location'',''on'') else ''green''
+        if is_state(''binary_sensor.starlink_unexpected_location'',''off'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#FF2D55' if is_state('binary_sensor.starlink_unexpected_location','on') else\
+          \ '#39FF9C' }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#FF2D55' if\
+          \ is_state('binary_sensor.starlink_unexpected_location','on') else '#39FF9C' }}, inset 0 0 20px rgba(0,229,255,.07);\n\
+          \  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n\
+          \  --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255;\
+          \ --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n  {{ 'animation:\
+          \ sl-alarm 1.1s ease-in-out infinite;' if is_state('binary_sensor.starlink_unexpected_location','on')\
+          \ else '' }}\n}\n@keyframes sl-alarm { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 22px rgba(255,45,85,.25);\
+          \ } 50% { box-shadow: 0 0 30px #FF2D55, inset 0 0 22px rgba(255,45,85,.25); } }"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_update
+      grid_options:
+        columns: 6
+      primary: Update available
+      secondary: '{{ ''ON'' if is_state(''binary_sensor.starlink_update'',''on'') else ''Off'' if is_state(''binary_sensor.starlink_update'',''off'')
+        else ''No data'' }}'
+      icon: mdi:update
+      icon_color: '{{ ''cyan'' if is_state(''binary_sensor.starlink_update'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('binary_sensor.starlink_update','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('binary_sensor.starlink_update','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_heating
+      grid_options:
+        columns: 6
+      primary: Dish heating
+      secondary: '{{ ''ON'' if is_state(''binary_sensor.starlink_heating'',''on'') else ''Off'' if is_state(''binary_sensor.starlink_heating'',''off'')
+        else ''No data'' }}'
+      icon: mdi:radiator
+      icon_color: '{{ ''cyan'' if is_state(''binary_sensor.starlink_heating'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('binary_sensor.starlink_heating','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('binary_sensor.starlink_heating','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_sleep
+      grid_options:
+        columns: 6
+      primary: Sleep mode
+      secondary: '{{ ''ON'' if is_state(''binary_sensor.starlink_sleep'',''on'') else ''Off'' if is_state(''binary_sensor.starlink_sleep'',''off'')
+        else ''No data'' }}'
+      icon: mdi:sleep
+      icon_color: '{{ ''cyan'' if is_state(''binary_sensor.starlink_sleep'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('binary_sensor.starlink_sleep','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('binary_sensor.starlink_sleep','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: binary_sensor.starlink_roaming
+      grid_options:
+        columns: 6
+      primary: Roaming mode
+      secondary: '{{ ''ON'' if is_state(''binary_sensor.starlink_roaming'',''on'') else ''Off'' if is_state(''binary_sensor.starlink_roaming'',''off'')
+        else ''No data'' }}'
+      icon: mdi:car-connected
+      icon_color: '{{ ''cyan'' if is_state(''binary_sensor.starlink_roaming'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('binary_sensor.starlink_roaming','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('binary_sensor.starlink_roaming','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+  - type: grid
+    cards:
+    - type: heading
+      heading: Settings and controls
+      heading_style: title
+      card_mod:
+        style: ':host { --primary-text-color:#00E5FF; --secondary-text-color:#00E5FF; color:#00E5FF; text-transform:uppercase;
+          letter-spacing:4px; text-shadow:0 0 10px #00E5FF, 0 0 22px rgba(0,229,255,.55); font-family:ui-monospace,''SF
+          Mono'',Menlo,Consolas,''Courier New'',monospace; }'
+    - type: custom:mushroom-template-card
+      entity: switch.starlink_data_saver
+      grid_options:
+        columns: 12
+      primary: Data saver
+      secondary: '{{ ''On'' if is_state(''switch.starlink_data_saver'',''on'') else ''Off'' if is_state(''switch.starlink_data_saver'',''off'')
+        else ''No data'' }}'
+      icon: mdi:content-save-outline
+      icon_color: '{{ ''cyan'' if is_state(''switch.starlink_data_saver'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('switch.starlink_data_saver','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('switch.starlink_data_saver','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: switch.starlink_sleep_schedule
+      grid_options:
+        columns: 12
+      primary: Sleep schedule
+      secondary: '{{ ''On'' if is_state(''switch.starlink_sleep_schedule'',''on'') else ''Off'' if is_state(''switch.starlink_sleep_schedule'',''off'')
+        else ''No data'' }}'
+      icon: mdi:calendar-clock
+      icon_color: '{{ ''cyan'' if is_state(''switch.starlink_sleep_schedule'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('switch.starlink_sleep_schedule','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('switch.starlink_sleep_schedule','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+    - type: custom:mushroom-template-card
+      entity: switch.starlink_use_starlink_positioning
+      grid_options:
+        columns: 12
+      primary: Use Starlink positioning only
+      secondary: '{{ ''On'' if is_state(''switch.starlink_use_starlink_positioning'',''on'') else ''Off'' if is_state(''switch.starlink_use_starlink_positioning'',''off'')
+        else ''No data'' }}'
+      icon: mdi:crosshairs-gps
+      icon_color: '{{ ''cyan'' if is_state(''switch.starlink_use_starlink_positioning'',''on'') else ''grey'' }}'
+      tap_action:
+        action: more-info
+      fill_container: true
+      card_mod:
+        style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+          \  border: 1px solid {{ '#00E5FF' if is_state('switch.starlink_use_starlink_positioning','on') else 'rgba(127,219,255,.28)'\
+          \ }} !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px {{ '#00E5FF' if is_state('switch.starlink_use_starlink_positioning','on')\
+          \ else 'rgba(127,219,255,.28)' }}, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n\
+          \  font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color:\
+          \ #E8FBFF; --secondary-text-color: #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color:\
+          \ 143,223,255;\n  --mush-card-primary-font-size: 14px;\n  \n}\n"
+    - type: conditional
+      grid_options:
+        columns: 12
+      conditions:
+      - condition: state
+        entity: time.starlink_sleep_start
+        state_not: unavailable
+      card:
+        type: entities
+        show_header_toggle: false
+        entities:
+        - entity: time.starlink_sleep_start
+          name: Sleep start
+        - entity: time.starlink_sleep_end
+          name: Sleep end
+        card_mod:
+          style: "ha-card {\n  background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;\n\
+            \  border: 1px solid #00E5FF !important;\n  border-radius: 18px !important;\n  box-shadow: 0 0 14px\
+            \ #00E5FF, inset 0 0 20px rgba(0,229,255,.07);\n  backdrop-filter: blur(8px);\n  font-family: ui-monospace,'SF\
+            \ Mono',Menlo,Consolas,'Courier New',monospace;\n  --primary-text-color: #E8FBFF; --secondary-text-color:\
+            \ #8FDFFF;\n  --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;\n  --mush-card-primary-font-size:\
+            \ 14px;\n  \n}\n"
+    - type: tile
+      entity: button.starlink_reboot
+      name: Reboot Starlink
+      icon: mdi:restart-alert
+      color: red
+      grid_options:
+        columns: 12
+      vertical: false
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.starlink_reboot
+        confirmation:
+          text: Reboot the Starlink dish? Internet will drop for a few minutes.
+      card_mod:
+        style: |-
+          ha-card {
+            background: linear-gradient(145deg, rgba(5,24,44,.86), rgba(2,8,18,.92)) !important;
+            border: 1px solid #FF2D55 !important;
+            border-radius: 18px !important;
+            box-shadow: 0 0 14px #FF2D55, inset 0 0 20px rgba(0,229,255,.07);
+            backdrop-filter: blur(8px);
+            font-family: ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace;
+            --primary-text-color: #E8FBFF; --secondary-text-color: #8FDFFF;
+            --rgb-primary-text-color: 232,251,255; --rgb-secondary-text-color: 143,223,255;
+            --mush-card-primary-font-size: 14px;
+            animation: sl-red 3.5s ease-in-out infinite;
+          }
+          @keyframes sl-red { 0%,100% { box-shadow: 0 0 8px #FF2D55, inset 0 0 20px rgba(255,45,85,.15); } 50% { box-shadow: 0 0 22px #FF2D55, inset 0 0 20px rgba(255,45,85,.15); } }

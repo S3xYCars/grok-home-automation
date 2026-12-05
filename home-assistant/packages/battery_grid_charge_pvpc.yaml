@@ -1,0 +1,260 @@
+# Charge the home battery from the grid when the hourly electricity price is cheap.
+#
+# Written around PVPC (Spain's regulated hourly tariff) via the ESIOS / PVPC
+# integration, exposed here as `sensor.electricity_price` in EUR/kWh. Any other
+# hourly price sensor in the same unit works: rename the entity, keep the helpers.
+#
+# This does NOT schedule EV charging. It switches a hybrid inverter to its
+# forced grid-charge mode (`eco_charge` on GoodWe) so the *home battery* fills
+# on cheap hours, and it immediately gives way if a car starts charging on the
+# wallbox or grid import gets too high. EV current is handled by
+# `ev_load_balancing.yaml`.
+#
+# Start (all of this must hold for 2 minutes):
+#   * inverter mode is `general` (self-consumption)
+#   * price is below `input_number.pvpc_grid_charge_price_limit` (default 0.10)
+#   * no vehicle is charging on the wallbox
+#   * grid import is below the "start" helper (default 1.7 kW)
+#   * battery SoC is below the "start SoC" helper (default 90 %)
+#   * a cooldown has passed since the last stop (default 5 minutes)
+# Then: set the eco-mode SoC target (default 95 %) if needed, and select
+# `eco_charge`. It will not rewrite the mode if it is already active.
+#
+# Stop (immediately, only while the inverter is already in `eco_charge`):
+#   * grid import exceeds the "stop" helper (default 4.4 kW)
+#   * a car starts charging
+#   * the price rises to the limit or the price sensor becomes unavailable
+#   * battery SoC reaches the target
+# Then: return the inverter to `general`. A 1-minute safety poll covers missed
+# events. The cooldown input_datetime stops the start/stop pair from writing
+# the inverter mode in a tight loop.
+#
+# Depends on `sensor.grid_import_power` from `ev_load_balancing.yaml`
+# (positive watts = importing from the grid). If you do not use that package,
+# copy that template sensor.
+#
+# Inverter entities (GoodWe names in this example — rename them to yours):
+#   select.inverter_operating_mode     options: `general`, `eco_charge`
+#   number.inverter_eco_charge_soc     target SoC used by eco_charge
+# Adjust the option strings if your integration uses different values.
+#
+# The default thresholds are examples. Change them with the helpers; do not
+# treat them as a recommendation for your contracted power or tariff.
+
+input_number:
+  pvpc_grid_charge_price_limit:
+    name: "Price below which the battery may charge from the grid"
+    min: 0
+    max: 0.5
+    step: 0.001
+    unit_of_measurement: EUR/kWh
+    mode: box
+    initial: 0.10
+  pvpc_grid_charge_max_import_start_w:
+    name: "Max grid import allowed to START battery grid charging"
+    min: 0
+    max: 10000
+    step: 50
+    unit_of_measurement: W
+    mode: box
+    initial: 1700
+  pvpc_grid_charge_max_import_stop_w:
+    name: "Grid import that STOPS battery grid charging"
+    min: 0
+    max: 15000
+    step: 50
+    unit_of_measurement: W
+    mode: box
+    initial: 4400
+  pvpc_grid_charge_start_soc:
+    name: "Only start if battery SoC is below this"
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    initial: 90
+  pvpc_grid_charge_target_soc:
+    name: "Eco-charge target SoC"
+    min: 50
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    initial: 95
+  pvpc_grid_charge_cooldown_s:
+    name: "Cooldown after a stop before starting again"
+    min: 0
+    max: 3600
+    step: 30
+    unit_of_measurement: s
+    mode: box
+    initial: 300
+
+input_datetime:
+  pvpc_grid_charge_last_stop:
+    name: "Last time battery grid charging was stopped"
+    has_date: true
+    has_time: true
+
+automation:
+  - id: battery_grid_charge_pvpc_start
+    alias: "Battery: start grid charging on cheap PVPC"
+    mode: single
+    triggers:
+      - trigger: template
+        id: conditions_held
+        for: "00:02:00"
+        value_template: &pvpc_start_ok >-
+          {% set pvpc = states('sensor.electricity_price') %}
+          {% set imp = states('sensor.grid_import_power') %}
+          {% set soc = states('sensor.battery_state_of_charge') %}
+          {% set mode = states('select.inverter_operating_mode') %}
+          {% set price_lim = states('input_number.pvpc_grid_charge_price_limit') | float(0.10) %}
+          {% set imp_start = states('input_number.pvpc_grid_charge_max_import_start_w') | float(1700) %}
+          {% set soc_start = states('input_number.pvpc_grid_charge_start_soc') | float(90) %}
+          {% set cooldown_s = states('input_number.pvpc_grid_charge_cooldown_s') | float(300) %}
+          {% set lt = states('input_datetime.pvpc_grid_charge_last_stop') %}
+          {% set cooldown = lt in ['unknown', 'unavailable', '']
+             or (now() - as_datetime(lt)).total_seconds() > cooldown_s %}
+          {{
+            mode == 'general'
+            and pvpc not in ['unknown', 'unavailable', '']
+            and (pvpc | float(99)) < price_lim
+            and imp not in ['unknown', 'unavailable', '']
+            and (imp | float(0)) < imp_start
+            and soc not in ['unknown', 'unavailable', '']
+            and (soc | float(100)) < soc_start
+            and is_state('binary_sensor.wallbox_contactor_closed', 'off')
+            and states('sensor.wallbox_status') not in ['charging', 'charging_reduced']
+            and cooldown
+          }}
+    conditions:
+      - condition: template
+        value_template: *pvpc_start_ok
+    actions:
+      - variables:
+          target_soc: "{{ states('input_number.pvpc_grid_charge_target_soc') | float(95) | int }}"
+          current_eco: "{{ states('number.inverter_eco_charge_soc') }}"
+      # Set the eco-mode target SoC only when it is not already that value.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ current_eco not in ['unknown', 'unavailable', '']
+                 and (current_eco | float(0) | int) != target_soc }}
+        then:
+          - action: number.set_value
+            continue_on_error: true
+            target:
+              entity_id: number.inverter_eco_charge_soc
+            data:
+              value: "{{ target_soc }}"
+          - delay:
+              seconds: 3
+      # Re-check after the delay, then write the mode only if it is not already set.
+      - condition: template
+        value_template: *pvpc_start_ok
+      - condition: template
+        value_template: "{{ not is_state('select.inverter_operating_mode', 'eco_charge') }}"
+      - action: select.select_option
+        target:
+          entity_id: select.inverter_operating_mode
+        data:
+          option: eco_charge
+      - action: script.notify_telegram
+        continue_on_error: true
+        data:
+          message: >-
+            🔋 Battery grid charging started
+            (price {{ states('sensor.electricity_price') }} EUR/kWh,
+            SoC {{ states('sensor.battery_state_of_charge') }} %,
+            target {{ states('input_number.pvpc_grid_charge_target_soc') | int }} %).
+
+  - id: battery_grid_charge_pvpc_stop
+    alias: "Battery: stop grid charging (price, EV or high import)"
+    mode: restart
+    triggers:
+      - trigger: template
+        id: import_too_high
+        value_template: >-
+          {{ states('sensor.grid_import_power') not in ['unknown', 'unavailable', '']
+             and (states('sensor.grid_import_power') | float(0))
+                 > states('input_number.pvpc_grid_charge_max_import_stop_w') | float(4400) }}
+      - trigger: state
+        id: wallbox_contactor
+        entity_id: binary_sensor.wallbox_contactor_closed
+        to: "on"
+      - trigger: state
+        id: wallbox_status
+        entity_id: sensor.wallbox_status
+        to:
+          - charging
+          - charging_reduced
+      - trigger: template
+        id: price_high_or_invalid
+        value_template: >-
+          {{ states('sensor.electricity_price') in ['unknown', 'unavailable', '']
+             or (states('sensor.electricity_price') | float(99))
+                >= states('input_number.pvpc_grid_charge_price_limit') | float(0.10) }}
+      - trigger: template
+        id: battery_at_target
+        value_template: >-
+          {{ states('sensor.battery_state_of_charge') not in ['unknown', 'unavailable', '']
+             and (states('sensor.battery_state_of_charge') | float(0))
+                 >= states('input_number.pvpc_grid_charge_target_soc') | float(95) }}
+      - trigger: time_pattern
+        id: periodic
+        minutes: "/1"
+    conditions:
+      - condition: state
+        entity_id: select.inverter_operating_mode
+        state: eco_charge
+      - condition: or
+        conditions:
+          - condition: trigger
+            id:
+              - import_too_high
+              - wallbox_contactor
+              - wallbox_status
+              - price_high_or_invalid
+              - battery_at_target
+          - condition: template
+            value_template: &pvpc_must_stop >-
+              {% set pvpc = states('sensor.electricity_price') %}
+              {% set imp = states('sensor.grid_import_power') %}
+              {% set soc = states('sensor.battery_state_of_charge') %}
+              {% set price_lim = states('input_number.pvpc_grid_charge_price_limit') | float(0.10) %}
+              {% set imp_stop = states('input_number.pvpc_grid_charge_max_import_stop_w') | float(4400) %}
+              {% set target = states('input_number.pvpc_grid_charge_target_soc') | float(95) %}
+              {{
+                imp in ['unknown', 'unavailable', '']
+                or (imp | float(0)) > imp_stop
+                or is_state('binary_sensor.wallbox_contactor_closed', 'on')
+                or states('sensor.wallbox_status') in ['charging', 'charging_reduced']
+                or pvpc in ['unknown', 'unavailable', '']
+                or (pvpc | float(99)) >= price_lim
+                or (soc not in ['unknown', 'unavailable', ''] and (soc | float(0)) >= target)
+              }}
+    actions:
+      - action: select.select_option
+        target:
+          entity_id: select.inverter_operating_mode
+        data:
+          option: general
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.pvpc_grid_charge_last_stop
+        data:
+          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: script.notify_telegram
+        continue_on_error: true
+        data:
+          message: >-
+            🔋 Battery grid charging stopped
+            ({% if trigger.id == 'import_too_high' %}grid import too high
+            {% elif trigger.id in ['wallbox_contactor', 'wallbox_status'] %}a car started charging
+            {% elif trigger.id == 'price_high_or_invalid' %}price no longer cheap (or sensor unavailable)
+            {% elif trigger.id == 'battery_at_target' %}target SoC reached
+            {% else %}safety check{% endif %};
+            SoC {{ states('sensor.battery_state_of_charge') }} %,
+            price {{ states('sensor.electricity_price') }} EUR/kWh).

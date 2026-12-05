@@ -11,7 +11,7 @@ of AI agents that drafts (never posts) content about it.
 
 | Part | Folder | What you get |
 |---|---|---|
-| 1. Home automation | [`home-assistant/`](home-assistant/) | Telegram notifications, Tesla Fleet integration notes, battery depth-of-discharge manager, EV load balancing, water-heater boost, integration watchdogs, example dashboard |
+| 1. Home automation | [`home-assistant/`](home-assistant/) | Telegram notifications, Tesla Fleet integration notes, battery depth-of-discharge manager, EV load balancing, cheap-hour home-battery grid charging (PVPC), water-heater boost, integration watchdogs, full energy dashboard (including Starlink) |
 | 2. X bot team | [`x-bot-team/`](x-bot-team/) | Reusable agent prompts (team lead, social media manager, reply radar, content researcher, energy manager), style guide, hook templates, shared registry formats, schedule template |
 | 3. Mac mini maintenance | [`mac-mini-maintenance/`](mac-mini-maintenance/) | Reversible scripts to audit and disable third-party launch items on a home-server Mac |
 
@@ -19,8 +19,8 @@ of AI agents that drafts (never posts) content about it.
 grok-home-automation/
 ├── README.md  LICENSE  .gitignore
 ├── home-assistant/
-│   ├── packages/        # telegram, battery, ev_load_balancing, water_heater, watchdogs
-│   ├── dashboards/      # overview_example.yaml
+│   ├── packages/        # telegram, battery, ev_load_balancing, pvpc grid-charge, water_heater, watchdogs
+│   ├── dashboards/      # home_energy.yaml (full) and overview_example.yaml
 │   ├── docs/            # telegram.md, tesla-fleet.md, energy.md
 │   └── secrets.example.yaml
 ├── x-bot-team/
@@ -43,7 +43,8 @@ grok-home-automation/
 
 ### Home Assistant
 1. Install Home Assistant (any install type) and these integrations as needed: your inverter
-   (e.g. GoodWe), Shelly (energy meter), Tesla Fleet, Tesla Wall Connector, Telegram bot.
+   (e.g. GoodWe), Shelly (energy meter), Tesla Fleet, Tesla Wall Connector, Telegram bot,
+   and an hourly price integration (in this example, PVPC via the ESIOS/PVPC integration).
 2. Copy the files you want from `home-assistant/packages/` to `/config/packages/` and add
    `homeassistant: packages: !include_dir_named packages` to `configuration.yaml`.
 3. Copy `secrets.example.yaml` → `secrets.yaml`, fill it in (never commit it).

@@ -16,7 +16,9 @@ homeassistant:
 | `packages/ev_load_balancing.yaml` | Lowers/raises the charging current of the car that is charging to stay under a grid-import limit |
 | `packages/water_heater_solar_boost.yaml` | Midday boost set-point for a heat-pump water heater |
 | `packages/integration_watchdogs.yaml` | Reloads integrations that stay unavailable and tells you |
-| `dashboards/overview_example.yaml` | Example sections dashboard (solar, battery, grid, cars) |
+| `packages/battery_grid_charge_pvpc.yaml` | Charges the home battery from the grid when the hourly price (PVPC in the example) is cheap; stops if an EV starts charging or import is too high |
+| `dashboards/home_energy.yaml` | Full sections dashboard (solar, battery, grid, PVPC, cars, water, climate, front door, Starlink) |
+| `dashboards/overview_example.yaml` | Shorter example sections dashboard (solar, battery, grid, cars) |
 | `secrets.example.yaml` | Which secrets are needed (placeholders only) |
 | `docs/` | Telegram, Tesla Fleet and energy notes |
 
@@ -26,7 +28,7 @@ homeassistant:
    `number.inverter_depth_of_discharge`, `sensor.car_a_charging`, ...). Search and replace
    them with yours (Developer tools > States).
 2. Copy `secrets.example.yaml` to `secrets.yaml` and fill it in. Never commit it.
-3. Check the thresholds (grid limit, 5 A minimum, DoD values, water temperatures).
+3. Check the thresholds (grid limit, 5 A minimum, DoD values, PVPC price and import limits, water temperatures).
 4. Try one package at a time. Set automations to run and watch the logbook before trusting them.
 5. Back up your automations first (Settings > Automations > three dots, or a full HA backup).
 
